@@ -4,7 +4,8 @@
 # the host. See dev/BUILD.md for the full workflow.
 #
 # Bundled binaries (under bin/ in the exported tarball):
-#   agave-validator          [Jito-patched: BAM, bundles, tip-distribution]
+#   agave-validator          [Jito-patched: BAM, tip-distribution]
+#   jito-scheduler           Block Engine bundles
 #   agave-ledger-tool        [Jito-patched ledger inspection]
 #   agave-watchtower         monitoring
 #   solana-genesis           cluster bring-up

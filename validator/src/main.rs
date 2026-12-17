@@ -130,9 +130,6 @@ pub fn main() {
         ("blockstore", Some(subcommand_matches)) => {
             commands::blockstore::execute(subcommand_matches, &ledger_path)
         }
-        ("set-block-engine-config", Some(subcommand_matches)) => {
-            commands::block_engine::execute(subcommand_matches, &ledger_path)
-        }
         ("set-relayer-config", Some(subcommand_matches)) => {
             commands::relayer::execute(subcommand_matches, &ledger_path)
         }

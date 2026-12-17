@@ -21,7 +21,7 @@ use {
                 },
                 receive_and_buffer::{
                     DisconnectedError, PacketHandlingError, ReceivingStats, calculate_max_age,
-                    contains_blacklisted_account, translate_sanitized_to_runtime_view,
+                    translate_sanitized_to_runtime_view,
                 },
                 transaction_state_container::StateContainer,
             },
@@ -516,10 +516,13 @@ impl BamReceiveAndBuffer {
             }
 
             // Check 6: Ensure none of the accounts touch blacklisted accounts
-            let (is_blacklisted, duration_us) = measure_us!(contains_blacklisted_account(
-                view.account_keys().iter(),
-                blacklisted_accounts
-            ));
+            let (is_blacklisted, duration_us) = measure_us!(
+                !blacklisted_accounts.is_empty()
+                    && view
+                        .account_keys()
+                        .iter()
+                        .any(|key| blacklisted_accounts.contains(key))
+            );
             metrics.blacklist_check_us += duration_us;
             if is_blacklisted {
                 stats.num_dropped_on_filter_key += 1;
@@ -1466,7 +1469,6 @@ pub(crate) mod tests {
             for (initial, state, published) in [
                 (Connecting, Disconnected, false),
                 (Connecting, Connecting, false),
-                (Connecting, DrainingBlockEngine, false),
                 (Connecting, BlockEngineDrained, true),
                 (Connecting, Connected, false),
                 (Connected, Connected, true),
@@ -1579,33 +1581,31 @@ pub(crate) mod tests {
             Some(shared.clone()),
             HashSet::new(),
         );
-        for state in [
-            BamConnectionState::DrainingBlockEngine,
-            BamConnectionState::BlockEngineDrained,
-        ] {
-            receiver.bam_enabled.store(state as u8, Ordering::Release);
-            set_leader_bank(&mut shared, Some(old_bank.clone()));
-            assert!(Arc::ptr_eq(&select().unwrap(), &old_bank));
-            shared.set_bank_replacement();
-            assert!(select().is_none());
-            while receiver.replacement_wait_receiver.try_recv().is_ok() {}
-            send_batches(&sender, [transfer_batch(&mint, &bank, 1)]);
-            // Observe the actual parser holding raw ingress before publishing the new bank.
-            receiver
-                .replacement_wait_receiver
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap();
-            assert!(receiver.parsed_batch_receiver.is_empty());
-            assert!(responses.try_recv().is_err());
-            set_leader_bank(&mut shared, Some(bank.clone()));
-            assert!(Arc::ptr_eq(&select().unwrap(), &bank));
-            receiver.wait_for_parsed_batches(1);
-            receiver
-                .receive_and_buffer_packets(&mut container, &BufferedPacketsDecision::Hold)
-                .unwrap();
-            assert!(!container.is_empty());
-            assert!(responses.try_recv().is_err());
-        }
+        receiver.bam_enabled.store(
+            BamConnectionState::BlockEngineDrained as u8,
+            Ordering::Release,
+        );
+        set_leader_bank(&mut shared, Some(old_bank.clone()));
+        assert!(Arc::ptr_eq(&select().unwrap(), &old_bank));
+        shared.set_bank_replacement();
+        assert!(select().is_none());
+        while receiver.replacement_wait_receiver.try_recv().is_ok() {}
+        send_batches(&sender, [transfer_batch(&mint, &bank, 1)]);
+        // Observe the actual parser holding raw ingress before publishing the new bank.
+        receiver
+            .replacement_wait_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(receiver.parsed_batch_receiver.is_empty());
+        assert!(responses.try_recv().is_err());
+        set_leader_bank(&mut shared, Some(bank.clone()));
+        assert!(Arc::ptr_eq(&select().unwrap(), &bank));
+        receiver.wait_for_parsed_batches(1);
+        receiver
+            .receive_and_buffer_packets(&mut container, &BufferedPacketsDecision::Hold)
+            .unwrap();
+        assert!(!container.is_empty());
+        assert!(responses.try_recv().is_err());
         set_leader_bank(&mut shared, None);
         assert!(Arc::ptr_eq(&select().unwrap(), &root));
         // A genuine boundary still rejects work buffered during handoff.
@@ -1613,12 +1613,10 @@ pub(crate) mod tests {
             .receive_and_buffer_packets(&mut container, &BufferedPacketsDecision::Forward)
             .unwrap();
         assert!(container.is_empty());
-        for _ in 0..2 {
-            assert_eq!(
-                next_not_committed(&mut responses).1,
-                Reason::SchedulingError(SchedulingError::OutsideLeaderSlot as i32)
-            );
-        }
+        assert_eq!(
+            next_not_committed(&mut responses).1,
+            Reason::SchedulingError(SchedulingError::OutsideLeaderSlot as i32)
+        );
         container = TransactionStateContainer::with_capacity(0);
         send_batches(&sender, [transfer_batch(&mint, &root, 1)]);
         receiver.wait_for_parsed_batches(1);

@@ -27,7 +27,7 @@ use {
                 scheduler_common::SchedulingCommon,
             },
         },
-        proxy::block_engine_stage::BlockBuilderFeeInfo,
+        tip_manager::BlockBuilderFeeInfo,
     },
     crossbeam_channel::{Receiver, Sender},
     histogram::Histogram,
@@ -62,7 +62,7 @@ type SchedulerPrioGraph = PrioGraph<
     fn(&TransactionPriorityId, &GraphNode<TransactionPriorityId>) -> TransactionPriorityId,
 >;
 
-pub const MAX_PACKETS_PER_BUNDLE: usize = 5; // copied from BundleStorage::MAX_PACKETS_PER_BUNDLE
+pub const MAX_PACKETS_PER_BUNDLE: usize = 5;
 /// Number of BAM execution workers, also used to cap outstanding BAM batches.
 pub(in crate::banking_stage) const NUM_BAM_WORKERS: usize = 8;
 

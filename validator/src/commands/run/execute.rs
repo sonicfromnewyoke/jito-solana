@@ -33,7 +33,7 @@ use {
     solana_clock::Slot,
     solana_core::{
         banking_stage::transaction_scheduler::scheduler_controller::SchedulerConfig,
-        proxy::{block_engine_stage::BlockEngineConfig, relayer_stage::RelayerConfig},
+        proxy::relayer_stage::RelayerConfig,
         repair::repair_handler::RepairHandlerType,
         snapshot_packager_service::SnapshotPackagerService,
         system_monitor_service::SystemMonitorService,
@@ -448,12 +448,6 @@ pub fn execute(
     let mut extra_bank_notification_senders = Vec::new();
     let tip_router_service_setup = tip_router::setup(matches, &mut extra_bank_notification_senders);
 
-    let block_engine_config = Arc::new(ArcSwap::from_pointee(BlockEngineConfig {
-        block_engine_url: value_of(matches, "block_engine_url").unwrap_or_default(),
-        disable_block_engine_autoconfig: matches.is_present("disable_block_engine_autoconfig"),
-        trust_packets: matches.is_present("trust_block_engine_packets"),
-    }));
-
     let bam_url = Arc::new(ArcSwap::from_pointee(crate::commands::bam::bam_url(
         matches,
     )?));
@@ -603,7 +597,6 @@ pub fn execute(
         ),
         // jito config
         relayer_config,
-        block_engine_config,
         shred_receiver_addresses,
         shred_retransmit_receiver_addresses,
         tip_manager_config,

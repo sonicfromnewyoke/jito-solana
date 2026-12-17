@@ -89,10 +89,9 @@ git submodule update --init --recursive
 
 JSON-RPC is available at `http://127.0.0.1:8899`. Press Ctrl+C to stop the validator.
 
-The bundle tests start their own local fixtures. Run them from the repository root.
+The bundle simulation test starts its own local fixtures. Run it from the repository root.
 
 ```bash
-./cargo test --locked -p solana-core --features agave-unstable-api,dev-context-only-utils --lib bundle_stage::tests
 ./cargo test --locked -p solana-rpc-test --features agave-unstable-api --test simulate_bundle
 ```
 

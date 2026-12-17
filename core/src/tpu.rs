@@ -11,21 +11,18 @@ use {
             BankingControlMsg, BankingStage, BankingStageHandle,
             transaction_scheduler::scheduler_controller::SchedulerConfig,
         },
-        bundle_sigverify_stage::BundleSigverifyStage,
-        bundle_stage::{BundleStage, bundle_account_locker::BundleAccountLocker},
         fetch_stage::FetchStage,
         forwarding_stage::{
             ForwardAddressGetter, ForwardingClientConfig, SpawnForwardingStageResult,
             spawn_forwarding_stage,
         },
         proxy::{
-            block_engine_stage::{BlockBuilderFeeInfo, BlockEngineConfig, BlockEngineStage},
             fetch_stage_manager::{FetchStageManager, TpuPacketSender},
             relayer_stage::{RelayerConfig, RelayerStage},
         },
         sigverify_stage::SigVerifyStage,
         staked_nodes_updater_service::StakedNodesUpdaterService,
-        tip_manager::{TipManager, TipManagerConfig},
+        tip_manager::{BlockBuilderFeeInfo, TipManager, TipManagerConfig},
         tpu_entry_notifier::TpuEntryNotifier,
         validator::{BlockProductionMethod, GeneratorConfig},
     },
@@ -33,7 +30,6 @@ use {
     agave_jemalloc::group::ArenaGroup,
     agave_votor::{event::VotorEventSender, slot_clock::SharedAlpenglowSlotClock},
     agave_xdp::transmitter::XdpSender,
-    ahash::HashSet as AHashSet,
     arc_swap::ArcSwap,
     crossbeam_channel::{Receiver, bounded},
     solana_gossip::cluster_info::ClusterInfo,
@@ -97,10 +93,7 @@ pub struct Tpu {
     tpu_entry_notifier: Option<TpuEntryNotifier>,
     staked_nodes_updater_service: StakedNodesUpdaterService,
     relayer_stage: RelayerStage,
-    block_engine_stage: BlockEngineStage,
     fetch_stage_manager: FetchStageManager,
-    bundle_stage: BundleStage,
-    bundle_sigverify_stage: BundleSigverifyStage,
     bam_manager: Option<BamManager>,
 }
 
@@ -144,7 +137,6 @@ impl Tpu {
         scheduler_bindings: Option<(PathBuf, mpsc::Sender<BankingControlMsg>)>,
         cancel: CancellationToken,
         votor_event_sender: VotorEventSender,
-        block_engine_config: Arc<ArcSwap<BlockEngineConfig>>,
         relayer_config: Arc<ArcSwap<RelayerConfig>>,
         tip_manager_config: TipManagerConfig,
         shred_receivers: solana_turbine::ShredReceivers,
@@ -244,7 +236,7 @@ impl Tpu {
 
         let sigverify_stage = SigVerifyStage::new(
             sigverify_stage_receiver,
-            transaction_sender.clone(),
+            transaction_sender,
             forward_stage_sender.clone(),
             tpu_sigverify_threads,
             enable_block_production_forwarding,
@@ -252,37 +244,11 @@ impl Tpu {
             Some(scheduler_priority_floor.clone()),
         );
 
-        let sigverify_threadpool = rayon::ThreadPoolBuilder::new()
-            .num_threads(tpu_sigverify_threads.get())
-            .thread_name(|i| format!("solBndlSigV{i:02}"))
-            .build()
-            .expect("new rayon threadpool");
-
-        // Shared config; the default pubkey disables cranking until Block Engine or BAM publishes.
+        // Shared config; the default pubkey disables cranking until BAM publishes.
         let block_builder_fee_info =
             Arc::new(ArcSwap::from_pointee(BlockBuilderFeeInfo::default()));
 
-        let (unverified_bundle_sender, unverified_bundle_receiver) = bounded(1024);
         let bam_enabled = Arc::new(AtomicU8::new(BamConnectionState::Disconnected as u8));
-
-        let block_engine_stage = BlockEngineStage::new(
-            block_engine_config,
-            unverified_bundle_sender,
-            cluster_info.clone(),
-            sigverify_stage_sender.clone(),
-            transaction_sender.clone(),
-            exit.clone(),
-            &block_builder_fee_info,
-            shred_receivers.shredstream.clone(),
-            bam_enabled.clone(),
-        );
-        let (verified_bundle_sender, verified_bundle_receiver) = bounded(1024);
-        let bundle_sigverify_stage = BundleSigverifyStage::new(
-            sigverify_threadpool,
-            unverified_bundle_receiver,
-            verified_bundle_sender,
-            exit.clone(),
-        );
 
         let bam_tpu_info = Arc::new(ArcSwap::new(Arc::new(None)));
         let (heartbeat_tx, heartbeat_rx) = bounded(TPU_CHANNEL_SIZE);
@@ -302,7 +268,6 @@ impl Tpu {
             sigverify_stage_sender,
             exit.clone(),
         );
-        let bundle_account_locker = BundleAccountLocker::default();
 
         let tip_manager = TipManager::new(tip_manager_config);
         let filter_keys = {
@@ -332,25 +297,23 @@ impl Tpu {
         let banking_stage = BankingStage::new_num_threads(
             block_production_method,
             poh_recorder.clone(),
-            transaction_recorder.clone(),
+            transaction_recorder,
             transaction_receiver,
             banking_control_receiver,
             block_production_num_workers,
             block_production_scheduler_config,
             worker_thread_arenas,
-            transaction_status_sender.clone(),
+            transaction_status_sender,
             log_messages_bytes_limit,
             bank_forks.clone(),
             alpenglow_slot_clock.clone(),
-            prioritization_fee_cache.clone(),
-            filter_keys.clone(),
+            prioritization_fee_cache,
+            filter_keys,
             scheduler_priority_floor,
-            bundle_account_locker.clone(),
             Some(TipProcessingDependencies {
-                tip_manager: tip_manager.clone(),
-                block_builder_fee_info: block_builder_fee_info.clone(),
+                tip_manager,
+                block_builder_fee_info,
                 cluster_info: cluster_info.clone(),
-                bundle_account_locker: bundle_account_locker.clone(),
             }),
             bam_dependencies.clone(),
         );
@@ -374,26 +337,8 @@ impl Tpu {
                 cluster_info.clone(),
                 leader_schedule_cache.clone(),
                 sharable_banks,
-                alpenglow_slot_clock.clone(),
+                alpenglow_slot_clock,
             ),
-        );
-
-        let bundle_stage = BundleStage::new(
-            cluster_info,
-            bank_forks.clone(),
-            poh_recorder,
-            alpenglow_slot_clock,
-            transaction_recorder,
-            verified_bundle_receiver,
-            transaction_status_sender,
-            log_messages_bytes_limit,
-            exit.clone(),
-            tip_manager,
-            bundle_account_locker,
-            &block_builder_fee_info,
-            bam_enabled,
-            prioritization_fee_cache.clone(),
-            filter_keys.iter().copied().collect::<AHashSet<_>>(),
         );
 
         let bam_manager = bam_dependencies.map(|bam_dependencies| {
@@ -453,11 +398,8 @@ impl Tpu {
             tpu_forwards_quic_t,
             tpu_entry_notifier,
             staked_nodes_updater_service,
-            block_engine_stage,
             relayer_stage,
             fetch_stage_manager,
-            bundle_stage,
-            bundle_sigverify_stage,
             bam_manager,
         }
     }
@@ -471,10 +413,7 @@ impl Tpu {
             self.staked_nodes_updater_service.join(),
             self.tpu_quic_t.join(),
             self.tpu_forwards_quic_t.join(),
-            self.bundle_stage.join(),
-            self.bundle_sigverify_stage.join(),
             self.relayer_stage.join(),
-            self.block_engine_stage.join(),
             self.fetch_stage_manager.join(),
             self.bam_manager.map_or(Ok(()), BamManager::join),
         ];

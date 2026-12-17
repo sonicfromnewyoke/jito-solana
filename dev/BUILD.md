@@ -37,7 +37,7 @@ Tarball binaries live under `jito-solana-release/bin/`.
 
 Default curated set: `agave-validator`, `agave-ledger-tool`,
 `agave-watchtower`, `solana`, `solana-keygen`, `solana-genesis`,
-`solana-gossip`, `solana-faucet`.
+`solana-gossip`, `solana-faucet`, `jito-scheduler`.
 
 ## Tag and filename rules
 

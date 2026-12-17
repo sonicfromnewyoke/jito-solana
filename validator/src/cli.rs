@@ -80,7 +80,6 @@ pub fn app<'a>(version: &'a str, default_args: &'a DefaultArgs) -> App<'a, 'a> {
         // bam subcommands
         .subcommand(commands::bam::command())
         // jito subcommands
-        .subcommand(commands::block_engine::command())
         .subcommand(commands::relayer::command())
         .subcommand(commands::shred::shred_receiver_command())
         .subcommand(commands::shred::shred_retransmit_receiver_command());

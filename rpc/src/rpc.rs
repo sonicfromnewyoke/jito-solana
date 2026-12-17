@@ -2985,7 +2985,6 @@ pub mod rpc_full {
             UiInnerInstructions, UiLoadedAddresses, parse_ui_inner_instructions,
         },
     };
-
     #[rpc]
     pub trait Full {
         type Metadata;

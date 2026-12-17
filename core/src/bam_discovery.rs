@@ -633,7 +633,6 @@ mod tests {
 
     #[test_case(BamConnectionState::Disconnected, DROPPED, true ; "disconnected re-picks a dropped node")]
     #[test_case(BamConnectionState::Connecting, DROPPED, true ; "connecting re-picks a dropped node")]
-    #[test_case(BamConnectionState::DrainingBlockEngine, DROPPED, false ; "draining keeps a dropped node")]
     #[test_case(BamConnectionState::BlockEngineDrained, DROPPED, false ; "drained keeps a dropped node")]
     #[test_case(BamConnectionState::Connected, DROPPED, false ; "connected keeps a dropped node")]
     #[test_case(BamConnectionState::Disconnected, SERVED, false ; "disconnected keeps a served node")]
@@ -670,7 +669,6 @@ mod tests {
 
     #[test_case(BamConnectionState::Disconnected, false ; "disconnected")]
     #[test_case(BamConnectionState::Connecting, false ; "connecting")]
-    #[test_case(BamConnectionState::DrainingBlockEngine, true ; "draining")]
     #[test_case(BamConnectionState::BlockEngineDrained, true ; "drained")]
     #[test_case(BamConnectionState::Connected, true ; "connected")]
     fn test_is_live(state: BamConnectionState, expected: bool) {

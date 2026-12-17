@@ -14,7 +14,7 @@ use {
         multicast_shred_check_service::{
             MulticastShredCheckService, multicast_shred_addresses_for_cluster,
         },
-        proxy::{block_engine_stage::BlockEngineConfig, relayer_stage::RelayerConfig},
+        proxy::relayer_stage::RelayerConfig,
         repair::{
             self, repair_handler::RepairHandlerType, serve_repair_service::ServeRepairService,
         },
@@ -402,7 +402,6 @@ pub struct ValidatorConfig {
     pub snapshot_packager_niceness_adj: i8,
     // jito configuration
     pub relayer_config: Arc<ArcSwap<RelayerConfig>>,
-    pub block_engine_config: Arc<ArcSwap<BlockEngineConfig>>,
     /// Configured external receivers for this validator's own broadcast path.
     pub shred_receiver_addresses: Arc<ArcSwap<ShredReceiverAddresses>>,
     /// Configured external receivers for TVU retransmit-stage shreds.
@@ -489,7 +488,6 @@ impl ValidatorConfig {
             repair_handler_type: RepairHandlerType::default(),
             snapshot_packager_niceness_adj: 0,
             relayer_config: Arc::default(),
-            block_engine_config: Arc::default(),
             shred_receiver_addresses: Arc::default(),
             shred_retransmit_receiver_addresses: Arc::default(),
             tip_manager_config: TipManagerConfig::default(),
@@ -1595,7 +1593,7 @@ impl Validator {
         let (block_creation_loop, reward_aggregates_sender) =
             BlockCreationLoop::new(block_creation_loop_config);
 
-        // Both share the BAM and shredstream receivers, set by BamManager and BlockEngineStage.
+        // Both share the BAM and shredstream receivers, set by BamManager and the admin RPC.
         let retransmit_shred_receivers = ShredReceivers {
             configured: config.shred_retransmit_receiver_addresses.clone(),
             ..ShredReceivers::default()
@@ -1765,7 +1763,6 @@ impl Validator {
             }),
             cancel,
             votor_event_sender.clone(),
-            config.block_engine_config.clone(),
             config.relayer_config.clone(),
             config.tip_manager_config.clone(),
             broadcast_shred_receivers.clone(),
@@ -1803,10 +1800,11 @@ impl Validator {
             snapshot_controller,
             blockstore: blockstore.clone(),
             votor_event_sender,
-            block_engine_config: config.block_engine_config.clone(),
             relayer_config: config.relayer_config.clone(),
             shred_receiver_addresses: config.shred_receiver_addresses.clone(),
             shred_retransmit_receiver_addresses: config.shred_retransmit_receiver_addresses.clone(),
+            shredstream_receiver_address: retransmit_shred_receivers.shredstream.clone(),
+            shared_leader_state: poh_recorder.read().unwrap().shared_leader_state(),
         });
 
         let multicast_shred_check_services = (!config.disable_multicast_shred_check)

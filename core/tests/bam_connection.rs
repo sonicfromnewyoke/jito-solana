@@ -524,7 +524,7 @@ mod bam_manager_tests {
             bam_dependencies::{BamConnectionState, BamDependencies},
             bam_discovery::BamUrl,
             bam_manager::BamManager,
-            proxy::block_engine_stage::BlockBuilderFeeInfo,
+            tip_manager::BlockBuilderFeeInfo,
         },
         solana_ledger::{
             blockstore::Blockstore, genesis_utils::create_genesis_config,
@@ -571,17 +571,7 @@ mod bam_manager_tests {
     }
 
     async fn wait_for_bam_connection(bam_enabled: &AtomicU8) {
-        let connected = wait_for(Duration::from_secs(15), || {
-            // These tests omit BundleStage, so acknowledge its side of the cutover.
-            let _ = bam_enabled.compare_exchange(
-                BamConnectionState::DrainingBlockEngine as u8,
-                BamConnectionState::BlockEngineDrained as u8,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
-            bam_is_connected(bam_enabled)
-        })
-        .await;
+        let connected = wait_for(Duration::from_secs(15), || bam_is_connected(bam_enabled)).await;
         assert!(connected, "BAM did not connect");
     }
 

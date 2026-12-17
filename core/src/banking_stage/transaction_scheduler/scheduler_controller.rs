@@ -846,7 +846,6 @@ mod tests {
             consume_work_senders,
             finished_consume_work_receiver,
             GreedySchedulerConfig::default(),
-            crate::bundle_stage::bundle_account_locker::BundleAccountLocker::default(),
         );
         let exit = Arc::new(AtomicBool::new(false));
         let scheduler_controller = SchedulerController::new(
@@ -1520,40 +1519,27 @@ mod tests {
         controller.receive_completed(&decision).unwrap();
         let now = Instant::now();
 
-        for (seq_id, state) in [
-            BamConnectionState::DrainingBlockEngine,
-            BamConnectionState::BlockEngineDrained,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            bam_enabled.store(state as u8, Ordering::Release);
-            bundle_sender
-                .send(jito_protos::proto::bam_types::MultipleAtomicTxnBatch {
-                    batches: vec![transfer_batch(&mint_keypair, &bank, seq_id as u32)],
-                    mss_padding: vec![0; 3072].into(),
-                })
-                .unwrap();
-            controller.receive_and_buffer.wait_for_parsed_batches(1);
-            controller.receive_and_buffer_packets(&decision).unwrap();
-            assert_eq!(
-                controller
-                    .process_transactions(&decision, None, &now)
-                    .unwrap(),
-                0
-            );
-            assert_eq!(controller.container.queue_size(), seq_id + 1);
-            assert!(consume_work_receiver.is_empty());
-            assert!(response_receiver.try_recv().is_err());
-        }
-        let ids = (0..2)
-            .map(|seq_id| {
-                let id = controller.container.pop().unwrap();
-                assert_eq!(controller.container.get_batch(id.id).unwrap().3, seq_id);
-                id
+        bam_enabled.store(
+            BamConnectionState::BlockEngineDrained as u8,
+            Ordering::Release,
+        );
+        bundle_sender
+            .send(jito_protos::proto::bam_types::MultipleAtomicTxnBatch {
+                batches: vec![transfer_batch(&mint_keypair, &bank, 0)],
+                mss_padding: vec![0; 3072].into(),
             })
-            .collect::<Vec<_>>();
-        controller.container.push_ids_into_queue(ids.into_iter());
+            .unwrap();
+        controller.receive_and_buffer.wait_for_parsed_batches(1);
+        controller.receive_and_buffer_packets(&decision).unwrap();
+        assert_eq!(
+            controller
+                .process_transactions(&decision, None, &now)
+                .unwrap(),
+            0
+        );
+        assert_eq!(controller.container.queue_size(), 1);
+        assert!(consume_work_receiver.is_empty());
+        assert!(response_receiver.try_recv().is_err());
         bam_enabled.store(BamConnectionState::Connected as u8, Ordering::Release);
         assert_eq!(
             controller
@@ -1569,7 +1555,7 @@ mod tests {
         // A disconnect while leader drops queued batches and counts them as cleared.
         bundle_sender
             .send(jito_protos::proto::bam_types::MultipleAtomicTxnBatch {
-                batches: vec![transfer_batch(&mint_keypair, &bank, 2)],
+                batches: vec![transfer_batch(&mint_keypair, &bank, 1)],
                 mss_padding: vec![0; 3072].into(),
             })
             .unwrap();

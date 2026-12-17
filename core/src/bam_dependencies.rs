@@ -4,9 +4,7 @@ use std::sync::{Arc, atomic::AtomicU8};
 use {
     crate::{
         banking_stage::{committer::CommitTransactionDetails, consumer::Consumer},
-        bundle_stage::bundle_account_locker::BundleAccountLocker,
-        proxy::block_engine_stage::BlockBuilderFeeInfo,
-        tip_manager::{TipManager, TipManagerError},
+        tip_manager::{BlockBuilderFeeInfo, TipManager, TipManagerError},
     },
     arc_swap::ArcSwap,
     jito_protos::proto::bam_types,
@@ -32,7 +30,6 @@ pub enum BamOutboundMessage {
 pub enum BamConnectionState {
     Disconnected = 0,
     Connecting = 1,
-    DrainingBlockEngine = 2,
     BlockEngineDrained = 3,
     Connected = 4,
 }
@@ -41,7 +38,6 @@ impl BamConnectionState {
     pub fn from_u8(state: u8) -> Self {
         match state {
             1 => Self::Connecting,
-            2 => Self::DrainingBlockEngine,
             3 => Self::BlockEngineDrained,
             4 => Self::Connected,
             _ => Self::Disconnected,
@@ -51,7 +47,6 @@ impl BamConnectionState {
 
 #[derive(Clone)]
 pub struct BamDependencies {
-    /// Also carries the internal Block Engine drain state during BAM cutover.
     pub bam_enabled: Arc<AtomicU8>,
 
     pub batch_sender: crossbeam_channel::Sender<bam_types::MultipleAtomicTxnBatch>,
@@ -82,7 +77,6 @@ pub struct TipProcessingDependencies {
     pub tip_manager: TipManager,
     pub block_builder_fee_info: Arc<ArcSwap<BlockBuilderFeeInfo>>,
     pub cluster_info: Arc<ClusterInfo>,
-    pub bundle_account_locker: BundleAccountLocker,
 }
 
 impl TipProcessingDependencies {
@@ -96,7 +90,7 @@ impl TipProcessingDependencies {
         last_error: &mut Option<(Slot, TipProgramsError)>,
     ) -> bool {
         let bank_key = (bank.slot(), bank.bank_id());
-        // Match BundleStage's local-cluster policy: free-rent PDAs are discarded by AccountsDb.
+        // Free-rent PDAs (local clusters) are discarded by AccountsDb, so the crank can never land.
         if bank.rent_collector().rent.minimum_balance(0) == 0 {
             return true;
         }
@@ -130,12 +124,7 @@ impl TipProcessingDependencies {
                 return true;
             }
             let results = consumer
-                .process_and_record_transactions_with_policy(
-                    bank,
-                    &bundle,
-                    Some(&self.bundle_account_locker),
-                    true,
-                )
+                .process_and_record_transactions_with_policy(bank, &bundle, true)
                 .execute_and_commit_transactions_output
                 .commit_transactions_result;
             debug!("tip bundle result for bank {bank_key:?}: {results:?}");

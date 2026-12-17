@@ -1,37 +1,5 @@
 use clap::Arg;
 
-pub fn block_engine_url<'a>() -> Arg<'a, 'a> {
-    Arg::with_name("block_engine_url")
-        .long("block-engine-url")
-        .help(
-            "URL entrypoint to the Block Engine. Connected Block Engine will be autoconfigured \
-             unless `--disable-block-engine-autoconfig` is used. Set to empty string to disable \
-             block engine connection.",
-        )
-        .takes_value(true)
-}
-
-pub fn disable_block_engine_autoconfig<'a>() -> Arg<'a, 'a> {
-    Arg::with_name("disable_block_engine_autoconfig")
-        .long("disable-block-engine-autoconfig")
-        .takes_value(false)
-        .help(
-            "Disables Block Engine auto-configuration, which connects to the lowest-latency Block \
-             Engine region. The validator still asks `--block-engine-url` for its endpoints and \
-             connects to the global endpoint it returns.",
-        )
-}
-
-pub fn trust_block_engine_packets<'a>() -> Arg<'a, 'a> {
-    Arg::with_name("trust_block_engine_packets")
-        .long("trust-block-engine-packets")
-        .takes_value(false)
-        .help(
-            "Skip signature verification on block engine packets. Not recommended unless the \
-             block engine is trusted.",
-        )
-}
-
 pub fn relayer_url<'a>() -> Arg<'a, 'a> {
     Arg::with_name("relayer_url")
         .long("relayer-url")

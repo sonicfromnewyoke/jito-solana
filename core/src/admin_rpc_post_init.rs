@@ -1,7 +1,6 @@
 use {
     crate::{
-        banking_stage::BankingControlMsg,
-        proxy::{block_engine_stage::BlockEngineConfig, relayer_stage::RelayerConfig},
+        banking_stage::BankingControlMsg, proxy::relayer_stage::RelayerConfig,
         repair::repair_service::OutstandingShredRepairs,
     },
     agave_event_system::EventSystem,
@@ -9,13 +8,14 @@ use {
     arc_swap::ArcSwap,
     solana_gossip::cluster_info::ClusterInfo,
     solana_ledger::blockstore::Blockstore,
+    solana_poh::poh_recorder::SharedLeaderState,
     solana_pubkey::Pubkey,
     solana_runtime::{bank_forks::BankForks, snapshot_controller::SnapshotController},
     solana_tls_utils::NotifyKeyUpdate,
     solana_turbine::ShredReceiverAddresses,
     std::{
         collections::{HashMap, HashSet},
-        net::UdpSocket,
+        net::{SocketAddr, UdpSocket},
         sync::{Arc, RwLock},
     },
     tokio::sync::mpsc,
@@ -93,8 +93,9 @@ pub struct AdminRpcRequestMetadataPostInit {
     pub snapshot_controller: Arc<SnapshotController>,
     pub blockstore: Arc<Blockstore>,
     pub votor_event_sender: VotorEventSender,
-    pub block_engine_config: Arc<ArcSwap<BlockEngineConfig>>,
     pub relayer_config: Arc<ArcSwap<RelayerConfig>>,
     pub shred_receiver_addresses: Arc<ArcSwap<ShredReceiverAddresses>>,
     pub shred_retransmit_receiver_addresses: Arc<ArcSwap<ShredReceiverAddresses>>,
+    pub shredstream_receiver_address: Arc<ArcSwap<Option<SocketAddr>>>,
+    pub shared_leader_state: SharedLeaderState,
 }

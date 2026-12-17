@@ -1,0 +1,44 @@
+[package]
+name = "jito-scheduler"
+version = { workspace = true }
+edition = { workspace = true }
+publish = false
+
+[dependencies]
+agave-logger = { workspace = true }
+agave-reserved-account-keys = { workspace = true }
+agave-scheduler-bindings = { workspace = true }
+agave-scheduler-handshake = { workspace = true }
+agave-scheduling-utils = { workspace = true }
+agave-transaction-view = { workspace = true }
+ahash = { workspace = true }
+jito-protos = { workspace = true }
+log = { workspace = true }
+rand = { workspace = true }
+rts-alloc = { workspace = true }
+serde_json = { workspace = true }
+solana-account = { workspace = true, features = ["serde"] }
+solana-clock = { workspace = true }
+solana-hash = { workspace = true, features = ["copy"] }
+solana-instruction = { workspace = true }
+solana-keypair = { workspace = true }
+solana-message = { workspace = true }
+solana-metrics = { workspace = true }
+solana-perf = { workspace = true }
+solana-pubkey = { workspace = true, features = ["curve25519"] }
+solana-rent = { workspace = true, features = ["wincode"] }
+solana-sdk-ids = { workspace = true }
+solana-svm-transaction = { workspace = true }
+solana-transaction = { workspace = true, features = ["wincode"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+tonic = { workspace = true, features = ["channel", "tls-native-roots", "tls-ring", "tls-webpki-roots"] }
+wincode = { workspace = true }
+
+[dev-dependencies]
+solana-program-binaries = { workspace = true }
+solana-runtime = { workspace = true, features = ["dev-context-only-utils"] }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

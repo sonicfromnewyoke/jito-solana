@@ -5,9 +5,7 @@ use {
         qos_service::QosService,
         scheduler_messages::MaxAge,
     },
-    crate::bundle_stage::bundle_account_locker::BundleAccountLocker,
     smallvec::SmallVec,
-    solana_accounts_db::accounts::TransactionAccountLocksIterator,
     solana_measure::measure_us,
     solana_poh::{
         poh_recorder::PohRecorderError,
@@ -133,14 +131,13 @@ impl Consumer {
         bank: &Bank,
         txs: &[impl TransactionWithMeta],
     ) -> ProcessTransactionBatchOutput {
-        self.process_and_record_transactions_with_policy(bank, txs, None, false)
+        self.process_and_record_transactions_with_policy(bank, txs, false)
     }
 
     pub fn process_and_record_transactions_with_policy(
         &self,
         bank: &Bank,
         txs: &[impl TransactionWithMeta],
-        bundle_account_locker: Option<&BundleAccountLocker>,
         revert_on_error: bool,
     ) -> ProcessTransactionBatchOutput {
         let mut error_counters = TransactionErrorMetrics::default();
@@ -165,7 +162,6 @@ impl Consumer {
                 drop_on_failure: revert_on_error,
                 all_or_nothing: revert_on_error,
             },
-            bundle_account_locker,
             revert_on_error,
         );
 
@@ -174,7 +170,6 @@ impl Consumer {
             .execute_and_commit_transactions_output
             .error_counters
             .accumulate(&error_counters);
-
         output
     }
 
@@ -185,7 +180,6 @@ impl Consumer {
         txs: &[impl TransactionWithMeta],
         max_ages: &[MaxAge],
         flags: &ExecutionFlags,
-        bundle_account_locker: Option<&BundleAccountLocker>,
         revert_on_error: bool,
         admission_results: Option<SmallVec<[Result<(), TransactionError>; 1]>>,
     ) -> ProcessTransactionBatchOutput {
@@ -196,7 +190,6 @@ impl Consumer {
                 results.into_iter(),
                 Some(max_ages),
                 flags,
-                bundle_account_locker,
                 revert_on_error,
             );
         }
@@ -216,19 +209,17 @@ impl Consumer {
             pre_results,
             None,
             flags,
-            bundle_account_locker,
             revert_on_error,
         )
     }
 
-    pub(crate) fn process_and_record_transactions_with_pre_results(
+    fn process_and_record_transactions_with_pre_results(
         &self,
         bank: &Bank,
         txs: &[impl TransactionWithMeta],
         pre_results: impl Iterator<Item = Result<(), TransactionError>>,
         preadmitted: Option<&[MaxAge]>,
         flags: &ExecutionFlags,
-        bundle_account_locker: Option<&BundleAccountLocker>,
         revert_on_error: bool,
     ) -> ProcessTransactionBatchOutput {
         if flags.simulate {
@@ -263,8 +254,7 @@ impl Consumer {
 
         // Only lock accounts for those transactions are selected for the block;
         // Once accounts are locked, other threads cannot encode transactions that will modify the
-        // same account state.
-        let l_bundle_account_locker = bundle_account_locker.map(|locker| locker.account_locks());
+        // same account state
         let (batch, lock_us) = measure_us!(
             bank.prepare_sanitized_batch_with_results(
                 txs,
@@ -281,24 +271,12 @@ impl Consumer {
                                     max_age.alt_invalidation_slot,
                                 )?;
                             }
-                            let Some(l_bundle_account_locker) = &l_bundle_account_locker else {
-                                return Ok(());
-                            };
-                            if TransactionAccountLocksIterator::new(tx)
-                                .accounts_with_is_writable()
-                                .any(|(acc, writable)| {
-                                    l_bundle_account_locker.conflicts(acc, writable)
-                                })
-                            {
-                                return Err(TransactionError::AccountInUse);
-                            }
                             Ok(())
                         }
                         Err(err) => Err(err.clone()),
                     }),
             )
         );
-        drop(l_bundle_account_locker);
 
         // retryable_txs includes AccountInUse, WouldExceedMaxBlockCostLimit
         // WouldExceedMaxAccountCostLimit, WouldExceedMaxVoteCostLimit
@@ -851,7 +829,6 @@ mod tests {
                 drop_on_failure: false,
                 all_or_nothing: false,
             },
-            None,
             false,
         );
         let details = output
@@ -1713,7 +1690,6 @@ mod tests {
                     drop_on_failure: false,
                     all_or_nothing: false,
                 },
-                None,
                 false,
                 Some(admission_results),
             );
@@ -1798,7 +1774,6 @@ mod tests {
                 drop_on_failure: revert_on_error,
                 all_or_nothing: revert_on_error,
             },
-            None,
             revert_on_error,
             Some(admission_results),
         );
@@ -1838,58 +1813,6 @@ mod tests {
             assert!(tracker.block_cost() > 0);
         }
         assert_eq!(tracker.in_flight_transaction_count(), 0);
-    }
-
-    #[test]
-    fn test_process_and_record_transactions_with_pre_results_with_bundle_account_locks() {
-        let TestFrame {
-            mint_keypair,
-            bank,
-            record_receiver: _record_receiver,
-            consumer,
-            ..
-        } = setup_test(None);
-
-        let pubkey = solana_pubkey::new_rand();
-
-        let transactions = sanitize_transactions(vec![system_transaction::transfer(
-            &mint_keypair,
-            &pubkey,
-            1,
-            bank.last_blockhash(),
-        )]);
-
-        let bundle_account_locker = BundleAccountLocker::default();
-
-        bundle_account_locker
-            .lock_bundle(&transactions, &bank)
-            .unwrap();
-
-        let process_transactions_summary = consumer.process_and_record_transactions_with_policy(
-            &bank,
-            &transactions,
-            Some(&bundle_account_locker),
-            false,
-        );
-
-        let ProcessTransactionBatchOutput {
-            execute_and_commit_transactions_output,
-            ..
-        } = process_transactions_summary;
-
-        bundle_account_locker
-            .unlock_bundle(&transactions, &bank)
-            .unwrap();
-
-        assert_eq!(
-            execute_and_commit_transactions_output
-                .commit_transactions_result
-                .unwrap(),
-            vec![CommitTransactionDetails::NotCommitted(
-                TransactionError::AccountInUse
-            )]
-        );
-        assert_eq!(bank.read_cost_tracker().unwrap().block_cost(), 0);
     }
 
     #[test]
@@ -1939,12 +1862,7 @@ mod tests {
             cost_model_throttled_transactions_count: _cost_model_throttled_transactions_count,
             cost_model_us: _cost_model_us,
             execute_and_commit_transactions_output,
-        } = consumer.process_and_record_transactions_with_policy(
-            &bank,
-            &transactions,
-            Some(&BundleAccountLocker::default()),
-            true,
-        );
+        } = consumer.process_and_record_transactions_with_policy(&bank, &transactions, true);
 
         assert_eq!(
             execute_and_commit_transactions_output
@@ -2064,7 +1982,6 @@ mod tests {
                 drop_on_failure: true,
                 all_or_nothing: true,
             },
-            None,
             true,
             Some(admission),
         );

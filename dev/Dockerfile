@@ -141,7 +141,7 @@ cat > scripts/agave-build-lists.sh <<'LISTS'
 # shellcheck disable=SC2034
 AGAVE_BINS_DEV=()
 AGAVE_BINS_END_USER=( solana solana-keygen )
-AGAVE_BINS_VAL_OP=( agave-validator agave-watchtower
+AGAVE_BINS_VAL_OP=( agave-validator jito-scheduler agave-watchtower
                     solana-gossip solana-genesis solana-faucet )
 AGAVE_BINS_DCOU=( agave-ledger-tool )
 AGAVE_BINS_DEPRECATED=()

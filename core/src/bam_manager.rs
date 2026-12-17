@@ -3,7 +3,7 @@
 /// - Sends leader state to BAM
 /// - Updates TPU config
 /// - Updates block builder fee info
-/// - Coordinates the switch between Block Engine bundle processing and BAM
+/// - Coordinates the switch between the internal scheduler and BAM
 /// - Starts BAM discovery process should a registry URL be provided for BAM
 use std::{
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
@@ -21,7 +21,8 @@ use {
         },
         bam_dependencies::{BamConnectionState, BamDependencies, BamOutboundMessage},
         bam_discovery::{BamDiscovery, BamUrl},
-        proxy::{block_engine_stage::BlockBuilderFeeInfo, error_chain},
+        proxy::error_chain,
+        tip_manager::BlockBuilderFeeInfo,
     },
     arc_swap::ArcSwap,
     itertools::Itertools,
@@ -323,7 +324,7 @@ impl BamManager {
                     }
 
                     dependencies.bam_enabled.store(
-                        BamConnectionState::DrainingBlockEngine as u8,
+                        BamConnectionState::BlockEngineDrained as u8,
                         Ordering::Release,
                     );
                     drop(selection);
@@ -382,8 +383,8 @@ impl BamManager {
                     && bam_state == BamConnectionState::BlockEngineDrained
                 {
                     error!(
-                        "BAM initial builder config could not publish a fee snapshot; falling \
-                         back to Block Engine"
+                        "BAM initial builder config could not publish a fee snapshot; keeping the \
+                         internal scheduler"
                     );
                     connect_failures.record(connection.url(), "builder_config".to_string());
                     Self::set_bam_disconnected(&dependencies);
@@ -555,8 +556,7 @@ impl BamManager {
     }
 
     fn set_bam_disconnected(dependencies: &BamDependencies) {
-        // Require Block Engine to publish a fresh snapshot after any cutover or BAM session.
-        // Failed connection attempts leave the current Block Engine snapshot intact.
+        // A new BAM session must publish its own fee snapshot.
         if dependencies.bam_enabled.load(Ordering::Acquire) > BamConnectionState::Connecting as u8 {
             dependencies
                 .block_builder_fee_info

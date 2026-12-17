@@ -45,6 +45,7 @@ members = [
     "io-uring",
     "jemalloc",
     "jito-protos",
+    "jito-scheduler",
     "jito-tip-router-snapshot-service",
     "keygen",
     "lattice-hash",
@@ -155,6 +156,7 @@ end-user = ["agave-install", "solana", "solana-keygen"]
 val-op = [
     "agave-validator",
     "agave-watchtower",
+    "jito-scheduler",
     "solana-gossip",
     "solana-genesis",
     "solana-faucet",

@@ -1,8 +1,5 @@
 use {
-    crate::{
-        proxy::block_engine_stage::BlockBuilderFeeInfo,
-        tip_manager::tip_payment::{JitoTipPaymentConfig, TipPaymentError},
-    },
+    crate::tip_manager::tip_payment::{JitoTipPaymentConfig, TipPaymentError},
     smallvec::SmallVec,
     solana_account::ReadableAccount,
     solana_clock::Epoch,
@@ -30,6 +27,12 @@ const INITIALIZE_TIP_DISTRIBUTION_ACCOUNT_DISCRIMINATOR: [u8; 8] =
     [120, 191, 25, 182, 111, 49, 179, 55];
 const CHANGE_TIP_RECEIVER_DISCRIMINATOR: [u8; 8] = [69, 99, 22, 71, 11, 231, 86, 143];
 const CHANGE_BLOCK_BUILDER_DISCRIMINATOR: [u8; 8] = [134, 80, 38, 137, 165, 21, 114, 123];
+
+#[derive(Clone, Default)]
+pub struct BlockBuilderFeeInfo {
+    pub block_builder: Pubkey,
+    pub block_builder_commission: u64,
+}
 
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum TipManagerError {

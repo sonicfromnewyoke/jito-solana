@@ -14,6 +14,7 @@ use {
     },
     log::*,
     serde::{Deserialize, Serialize, de::Deserializer},
+    solana_account::Account,
     solana_clock::{Epoch, Slot},
     solana_core::{
         admin_rpc_post_init::AdminRpcRequestMetadataPostInit,
@@ -22,10 +23,7 @@ use {
             BankingControlMsg, BankingStage,
             transaction_scheduler::scheduler_controller::SchedulerConfig,
         },
-        proxy::{
-            block_engine_stage::{BlockEngineConfig, BlockEngineStage},
-            relayer_stage::{RelayerConfig, RelayerStage},
-        },
+        proxy::relayer_stage::{RelayerConfig, RelayerStage},
         repair::repair_service,
         validator::{
             BlockProductionMethod, SchedulerPacing, TransactionStructure, ValidatorStartProgress,
@@ -278,6 +276,17 @@ pub trait AdminRpc {
         require_vote_history: bool,
     ) -> Result<()>;
 
+    #[rpc(meta, name = "getIdentity")]
+    fn get_identity(&self, meta: Self::Metadata) -> Result<Vec<u8>>;
+
+    #[rpc(meta, name = "getAccount")]
+    fn get_account(
+        &self,
+        meta: Self::Metadata,
+        pubkey: Pubkey,
+        slot: Slot,
+    ) -> Result<Option<Account>>;
+
     #[rpc(meta, name = "setStakedNodesOverrides")]
     fn set_staked_nodes_overrides(&self, meta: Self::Metadata, path: String) -> Result<()>;
 
@@ -339,15 +348,6 @@ pub trait AdminRpc {
     #[rpc(meta, name = "blockstorePurge")]
     fn blockstore_purge(&self, meta: Self::Metadata, maximum_purge_slot: Slot) -> Result<()>;
 
-    #[rpc(meta, name = "setBlockEngineConfig")]
-    fn set_block_engine_config(
-        &self,
-        meta: Self::Metadata,
-        block_engine_url: String,
-        disable_block_engine_autoconfig: bool,
-        trust_packets: bool,
-    ) -> Result<()>;
-
     #[rpc(meta, name = "setBamUrl")]
     fn set_bam_url(
         &self,
@@ -373,6 +373,13 @@ pub trait AdminRpc {
         &self,
         meta: Self::Metadata,
         addr: String,
+    ) -> Result<()>;
+
+    #[rpc(meta, name = "setShredstreamReceiverAddress")]
+    fn set_shredstream_receiver_address(
+        &self,
+        meta: Self::Metadata,
+        addr: Option<String>,
     ) -> Result<()>;
 }
 
@@ -681,31 +688,6 @@ impl AdminRpc for AdminRpcImpl {
         Ok(())
     }
 
-    fn set_block_engine_config(
-        &self,
-        meta: Self::Metadata,
-        block_engine_url: String,
-        disable_block_engine_autoconfig: bool,
-        trust_packets: bool,
-    ) -> Result<()> {
-        debug!("set_block_engine_config request received");
-        let config = BlockEngineConfig {
-            block_engine_url,
-            disable_block_engine_autoconfig,
-            trust_packets,
-        };
-        // Detailed log messages are printed inside validate function
-        if !BlockEngineStage::is_valid_block_engine_config(&config) {
-            return Err(jsonrpc_core::error::Error::invalid_params(
-                "failed to set block engine config. see logs for details.",
-            ));
-        }
-        meta.with_post_init(|post_init| {
-            post_init.block_engine_config.store(Arc::new(config));
-            Ok(())
-        })
-    }
-
     fn set_bam_url(
         &self,
         meta: Self::Metadata,
@@ -763,6 +745,29 @@ impl AdminRpc for AdminRpcImpl {
         AdminRpcImpl::set_identity_keypair(meta, identity_keypair, require_vote_history)
     }
 
+    fn get_identity(&self, meta: Self::Metadata) -> Result<Vec<u8>> {
+        debug!("get_identity request received");
+        meta.with_post_init(|post_init| Ok(post_init.cluster_info.keypair().to_bytes().to_vec()))
+    }
+
+    fn get_account(
+        &self,
+        meta: Self::Metadata,
+        pubkey: Pubkey,
+        slot: Slot,
+    ) -> Result<Option<Account>> {
+        debug!("get_account request received");
+        meta.with_post_init(|post_init| {
+            let leader_state = post_init.shared_leader_state.load();
+            // A bank with atomic batches enabled is never replaced, so its tip crank stays valid.
+            let bank = leader_state
+                .working_bank()
+                .filter(|bank| bank.slot() == slot && leader_state.atomic_batches_enabled())
+                .ok_or_else(|| Error::invalid_params(format!("no bank for slot {slot}")))?;
+            Ok(bank.get_account(&pubkey).map(Account::from))
+        })
+    }
+
     fn set_relayer_config(
         &self,
         meta: Self::Metadata,
@@ -808,6 +813,26 @@ impl AdminRpc for AdminRpcImpl {
             "shred retransmit receiver",
             |post_init| &post_init.shred_retransmit_receiver_addresses,
         )
+    }
+
+    fn set_shredstream_receiver_address(
+        &self,
+        meta: Self::Metadata,
+        addr: Option<String>,
+    ) -> Result<()> {
+        debug!("set_shredstream_receiver_address request received");
+        let addrs = parse_shred_receiver_addresses(&addr).map_err(|err| {
+            let addr = addr.as_deref().unwrap_or_default();
+            Error::invalid_params(format!(
+                "invalid shredstream receiver address for {addr}. Err: {err}"
+            ))
+        })?;
+        meta.with_post_init(|post_init| {
+            post_init
+                .shredstream_receiver_address
+                .store(Arc::new(addrs.first().copied()));
+            Ok(())
+        })
     }
 
     fn set_staked_nodes_overrides(&self, meta: Self::Metadata, path: String) -> Result<()> {
@@ -1383,6 +1408,7 @@ mod tests {
             get_tmp_ledger_path_auto_delete,
         },
         solana_net_utils::{SocketAddrSpace, sockets::bind_to_localhost_unique},
+        solana_poh::poh_recorder::{LeaderState, SharedLeaderState},
         solana_rpc::rpc::create_validator_exit,
         solana_runtime::{
             bank::{Bank, BankTestConfig},
@@ -1443,7 +1469,6 @@ mod tests {
                 let (votor_event_sender, _) = bounded(1024);
                 votor_event_sender
             });
-            let block_engine_config = Arc::new(ArcSwap::from_pointee(BlockEngineConfig::default()));
             let relayer_config = Arc::new(ArcSwap::from_pointee(RelayerConfig::default()));
             let shred_receiver_addresses =
                 Arc::new(ArcSwap::from_pointee(ShredReceiverAddresses::new()));
@@ -1473,10 +1498,11 @@ mod tests {
                     snapshot_controller,
                     blockstore,
                     votor_event_sender,
-                    block_engine_config,
                     relayer_config,
                     shred_receiver_addresses,
                     shred_retransmit_receiver_addresses,
+                    shredstream_receiver_address: Arc::default(),
+                    shared_leader_state: SharedLeaderState::new(0, None, None),
                 }))),
                 staked_nodes_overrides: Arc::new(RwLock::new(HashMap::new())),
                 block_user_agent_override: Arc::default(),
@@ -1593,6 +1619,137 @@ mod tests {
             .recv()
             .expect("Failed to receive SetIdentity event");
         assert_matches!(event, VotorEvent::SetIdentity);
+    }
+
+    #[test]
+    fn test_get_identity() {
+        let (votor_event_sender, _votor_event_receiver) = bounded(1024);
+        let RpcHandler { io, meta } = RpcHandler::start_with_config(TestConfig {
+            votor_event_sender: Some(votor_event_sender),
+        });
+        let send = |method: &str, params: Value| -> Value {
+            let request = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": method,
+                "params": params,
+            });
+            let response = io
+                .handle_request_sync(&request.to_string(), meta.clone())
+                .unwrap();
+            serde_json::from_str::<Value>(&response).unwrap()["result"].clone()
+        };
+        let identity = || -> Keypair {
+            let bytes: Vec<u8> =
+                serde_json::from_value(send("getIdentity", serde_json::json!([]))).unwrap();
+            Keypair::try_from(bytes.as_slice()).unwrap()
+        };
+
+        let initial_identity = {
+            let post_init = meta.post_init.read().unwrap();
+            post_init.as_ref().unwrap().cluster_info.keypair()
+        };
+        assert_eq!(identity().to_bytes(), initial_identity.to_bytes());
+
+        let new_identity = Keypair::new();
+        let new_identity_bytes = new_identity.to_bytes().to_vec();
+        assert_eq!(
+            send(
+                "setIdentityFromBytes",
+                serde_json::json!([new_identity_bytes, false, false])
+            ),
+            Value::Null
+        );
+        assert_eq!(identity().to_bytes(), new_identity.to_bytes());
+    }
+
+    #[test]
+    fn test_get_account() {
+        let RpcHandler { io, meta } = RpcHandler::_start();
+        let post_init = meta.post_init.read().unwrap().clone().unwrap();
+        let bank = post_init.bank_forks.read().unwrap().root_bank();
+        // jito-scheduler's encoding: positional params, pubkey as a byte array.
+        let send = |pubkey: &Pubkey, slot: Slot| -> Value {
+            let request = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 0,
+                "method": "getAccount",
+                "params": serde_json::to_value((pubkey, slot)).unwrap(),
+            });
+            let response = io
+                .handle_request_sync(&request.to_string(), meta.clone())
+                .unwrap();
+            serde_json::from_str(&response).unwrap()
+        };
+        let no_bank = |slot: Slot| {
+            let unknown = send(&post_init.vote_account, slot);
+            assert_eq!(unknown["error"]["code"], -32602);
+            assert_eq!(
+                unknown["error"]["message"],
+                format!("no bank for slot {slot}")
+            );
+        };
+
+        let leading = |atomic_batches_enabled| {
+            let mut shared_leader_state = SharedLeaderState::new(0, None, None);
+            shared_leader_state.store(Arc::new(LeaderState::new_with_atomic_batches_enabled(
+                Some(bank.clone()),
+                0,
+                None,
+                None,
+                atomic_batches_enabled,
+            )));
+            Some(AdminRpcRequestMetadataPostInit {
+                shared_leader_state,
+                ..post_init.clone()
+            })
+        };
+
+        no_bank(bank.slot());
+        *meta.post_init.write().unwrap() = leading(false);
+        no_bank(bank.slot());
+        *meta.post_init.write().unwrap() = leading(true);
+        let expected = bank.get_account(&post_init.vote_account).map(Account::from);
+        assert!(expected.is_some());
+        let mut found = send(&post_init.vote_account, bank.slot());
+        assert_eq!(
+            serde_json::from_value::<Option<Account>>(found["result"].take()).unwrap(),
+            expected
+        );
+        assert_eq!(
+            send(&Pubkey::new_unique(), bank.slot()),
+            serde_json::json!({"jsonrpc": "2.0", "id": 0, "result": null})
+        );
+        no_bank(bank.slot() + 1);
+    }
+
+    #[test]
+    fn test_set_shredstream_receiver_address() {
+        let RpcHandler { io, meta } = RpcHandler::_start();
+        let post_init = meta.post_init.read().unwrap().clone().unwrap();
+        let set = |address: Value| {
+            let request = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 0,
+                "method": "setShredstreamReceiverAddress",
+                "params": [address],
+            });
+            let response = io
+                .handle_request_sync(&request.to_string(), meta.clone())
+                .unwrap();
+            let response: Value = serde_json::from_str(&response).unwrap();
+            (response, **post_init.shredstream_receiver_address.load())
+        };
+
+        let (response, stored) = set(Value::from("127.0.0.1:1002"));
+        assert_eq!(response["result"], Value::Null);
+        assert_eq!(stored, Some("127.0.0.1:1002".parse().unwrap()));
+        let (response, stored) = set(Value::from("not an address"));
+        assert_eq!(response["error"]["code"], -32602);
+        assert_eq!(stored, Some("127.0.0.1:1002".parse().unwrap()));
+        let (response, stored) = set(Value::Null);
+        assert_eq!(response["result"], Value::Null);
+        assert_eq!(stored, None);
     }
 
     #[test]

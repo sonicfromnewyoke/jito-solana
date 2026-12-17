@@ -1,17 +1,6 @@
-//! This module contains logic for connecting to an external Relayer and Block Engine.
-//! The Relayer acts as an external TPU and TPU Forward socket while the Block Engine
-//! is tasked with streaming high value bundles to the validator. The validator can run
-//! in one of 3 modes:
-//!     1. Connected to Relayer and Block Engine.
-//!         - This is the ideal mode as it increases the probability of building the most profitable blocks.
-//!     2. Connected only to Relayer.
-//!         - A validator may choose to run in this mode if the main concern is to offload ingress traffic deduplication and sig-verification.
-//!     3. Connected only to Block Engine.
-//!         - Running in this mode means pending transactions are not exposed to external actors. This mode is ideal if the validator wishes
-//!           to accept bundles while maintaining some level of privacy for in-flight transactions.
+//! Connects to a Relayer that serves the validator's TPU and TPU forward sockets.
 
 mod auth;
-pub mod block_engine_stage;
 pub mod fetch_stage_manager;
 pub mod relayer_stage;
 
@@ -67,26 +56,11 @@ pub enum ProxyError {
     #[error("AuthenticationConnectionError: {0:?}")]
     AuthenticationConnectionError(String),
 
-    #[error("BlockEngineConfigChanged")]
-    BlockEngineConfigChanged,
-
     #[error("RelayerConfigChanged")]
     RelayerConfigChanged,
 
     #[error("ValidatorIdentityChanged")]
     ValidatorIdentityChanged,
-
-    #[error("BamEnabled")]
-    BamEnabled,
-
-    #[error("BlockEngineConnectionTimeout")]
-    BlockEngineConnectionTimeout,
-
-    #[error("BlockEngineEndpointError: {0:?}")]
-    BlockEngineEndpointError(String),
-
-    #[error("BlockEngineConnectionError: {0:?}")]
-    BlockEngineConnectionError(Box<tonic::transport::Error>),
 
     #[error("RelayerConnectionTimeout")]
     RelayerConnectionTimeout,
@@ -110,9 +84,7 @@ pub enum ProxyError {
     MethodError { code: tonic::Code, message: String },
 }
 
-/// Runs `start()` on a new thread, in a runtime whose two workers only drive gRPC connections
-/// and the block engine's endpoint RTT probes; stream handling runs in `block_on` on the new
-/// thread.
+/// Runs start() on its own thread; the two runtime workers only drive gRPC connections.
 fn spawn_runtime_thread<F: Future<Output = ()>>(
     name: &str,
     runtime_name: &'static str,
@@ -132,16 +104,13 @@ fn spawn_runtime_thread<F: Future<Output = ()>>(
         .unwrap()
 }
 
-// Hot spares hit this on every retry, so it is logged, not reported.
-fn warn_permission_denied(service: &str) {
-    warn!("{service} permission denied. not on leader schedule. ignore if hot-spare.")
-}
-
 /// Reports the error that ended a stage's connection attempt.
 fn report_proxy_error(err: ProxyError, service: &str, datapoint: &'static str) {
     match err {
-        ProxyError::AuthenticationPermissionDenied => warn_permission_denied(service),
-        ProxyError::BamEnabled => {}
+        // Hot spares hit this on every retry, so it is logged, not reported.
+        ProxyError::AuthenticationPermissionDenied => {
+            warn!("{service} permission denied. not on leader schedule. ignore if hot-spare.")
+        }
         err => datapoint_warn!(
             datapoint,
             ("count", 1, i64),

@@ -524,6 +524,7 @@ dependencies = [
  "solana-native-token",
  "solana-net-utils",
  "solana-perf",
+ "solana-poh",
  "solana-pubkey 4.4.0",
  "solana-rayon-threadlimit",
  "solana-rent",
@@ -4090,6 +4091,43 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+]
+
+[[package]]
+name = "jito-scheduler"
+version = "5.0.0-alpha.2"
+dependencies = [
+ "agave-logger",
+ "agave-reserved-account-keys",
+ "agave-scheduler-bindings",
+ "agave-scheduler-handshake",
+ "agave-scheduling-utils",
+ "agave-transaction-view",
+ "ahash 0.8.12",
+ "jito-protos",
+ "log",
+ "rand 0.9.4",
+ "rts-alloc",
+ "serde_json",
+ "solana-account",
+ "solana-clock 4.0.0",
+ "solana-hash",
+ "solana-instruction 4.0.0",
+ "solana-keypair",
+ "solana-message",
+ "solana-metrics",
+ "solana-perf",
+ "solana-program-binaries",
+ "solana-pubkey 4.4.0",
+ "solana-rent",
+ "solana-runtime",
+ "solana-sdk-ids",
+ "solana-svm-transaction",
+ "solana-transaction",
+ "thiserror 2.0.21",
+ "tokio",
+ "tonic",
+ "wincode",
 ]
 
 [[package]]
@@ -8072,7 +8110,6 @@ dependencies = [
  "arc-swap",
  "arrayvec",
  "bencher",
- "bincode",
  "bitvec",
  "borsh",
  "bytes",
